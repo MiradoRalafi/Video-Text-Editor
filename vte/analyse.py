@@ -318,9 +318,22 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     more = _along(lab, letters, poly > 0)
     reach_l, reach_r = left, right      # how far the letters' colour goes, on either side
     if more is not None:
-        cols = np.nonzero(((poly > 0) & ~aside & (more[0] > 0.6) & more[1]).sum(axis=0) >= 2)[0]
+        like = (poly > 0) & ~aside & more[1]
+        cols = np.nonzero((like & (more[0] > 0.6)).sum(axis=0) >= 2)[0]
         if len(cols):
-            reach_l, reach_r = min(left, cols[0]), max(right, cols[-1] + 1)
+            a, b = cols[0], cols[-1]
+            # Faint ends such as "..." follow the last letter closely; an icon stands further off.
+            near = max(2, 0.25 * height)
+            faint = np.nonzero((like & (more[0] > 0.4)).any(axis=0))[0]
+            for c in faint[faint > b]:
+                if c - b > near:
+                    break
+                b = c
+            for c in faint[faint < a][::-1]:
+                if a - c > near:
+                    break
+                a = c
+            reach_l, reach_r = min(left, a), max(right, b + 1)
         rest = (poly > 0) & ~aside & (clear == 0) & (more[0] > 0.3) & more[1]
         if rest.sum() < 0.25 * (poly > 0).sum():
             clear = np.maximum(clear, grow(rest.astype(np.uint8) * 255, 2) if rest.any() else 0)
