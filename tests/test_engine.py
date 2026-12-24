@@ -248,3 +248,42 @@ def test_unsteady_box_is_not_movement():
         return build_item(tr)
     assert len(item([250, 250, 236, 250, 251, 236, 250, 250]).path) == 1
     assert len(item([200, 215, 230, 245, 260, 275, 290, 305]).path) == 8
+
+
+def test_pieces_of_a_text_are_not_new_texts():
+    from vte.ocr import Word
+    from vte.scan import _part_of
+    whole = Word("Hors ligne", 1, 100, 50, 80, 20, 0)
+    assert _part_of(Word("ligne", 1, 118, 50, 42, 20, 0), whole)
+    assert not _part_of(Word("ligne", 1, 118, 90, 42, 20, 0), whole)       # another line
+    assert not _part_of(Word("Step", 1, 90, 50, 40, 20, 0), Word("Step 2", 1, 100, 50, 60, 20, 0))
+
+
+def test_only_the_changed_part_is_read(tmp_path, app, reader):
+    """A mouse moving in a corner must not cost a full reading, nor lose any text."""
+    import cv2
+
+    def frames():
+        for n in range(100):
+            img = mv.slide(1920, 1080)
+            mv.text(img, "Always here", 1200, 150, 50)
+            mv.text(img, "First sentence" if n < 60 else "Another one now", 100, 900, 50)
+            cv2.circle(img, (300 + n * 4, 700), 12, (255, 255, 255), -1)
+            yield img
+    path = tmp_path / "mouse.mp4"
+    mv.write(path, frames(), audio=False)
+    sizes = []
+
+    class Spy:
+        MAX_SIDE = reader.MAX_SIDE
+
+        def read(self, img, full_side=0):
+            sizes.append(img.shape[0] * img.shape[1])
+            return reader.read(img, full_side)
+    v = Video(str(path))
+    items = scan(v, Spy())
+    v.close()
+    assert len(items) == 3
+    assert abs(find(items, "First").end * F - 60) <= 1 and abs(find(items, "Another").start * F - 60) <= 1
+    assert find(items, "Always").start == 0 and find(items, "Always").end >= 4
+    assert sum(x < 1920 * 1080 * 0.6 for x in sizes) >= len(sizes) - 2

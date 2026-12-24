@@ -42,6 +42,16 @@ def _same_text(a: str, b: str) -> bool:
     return SequenceMatcher(None, ka, kb, autojunk=False).ratio() > 0.93
 
 
+def _part_of(small: Word, big: Word) -> bool:
+    """True when a reading is a piece of a longer one at the same place ("ligne" and "Hors ligne")."""
+    ks, kb = _key(small.text), _key(big.text)
+    if len(ks) < 4 or len(ks) >= len(kb) or ks not in kb or any(c.isdigit() for c in small.text + big.text):
+        return False
+    m = 0.6 * big.h
+    return (abs(small.cy - big.cy) < 0.5 * big.h and small.cx - small.w / 2 > big.cx - big.w / 2 - m
+            and small.cx + small.w / 2 < big.cx + big.w / 2 + m)
+
+
 def _gradient(gray: np.ndarray):
     g = gray.astype(np.float32)
     return cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)
@@ -62,6 +72,19 @@ def _overlap(a: Word, b: Word) -> bool:
     return abs(a.cx - b.cx) < (a.w + b.w) / 2 * 0.8 and abs(a.cy - b.cy) < (a.h + b.h) / 2 * 0.6
 
 
+def _touches(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _widen(a, b, size, limit):
+    """Extend a range to at least size, inside 0..limit."""
+    a, b = max(0.0, a), min(float(limit), b)
+    if b - a < size:
+        a = min(max(0.0, (a + b - size) / 2), limit - size)
+        b = a + size
+    return a, b
+
+
 @dataclass
 class Track:
     word: Word                          # last sighting
@@ -73,6 +96,7 @@ class Track:
     ref_box: Optional[tuple] = None
     end: Optional[float] = None
     missed: int = 0
+    whole: Optional[Word] = None        # longest clear reading so far
 
     def speed(self):
         if len(self.sightings) < 2:
@@ -85,6 +109,15 @@ class Track:
         vx, vy = self.speed()
         t1 = self.sightings[-1][0]
         return self.word.cx + vx * (t - t1), self.word.cy + vy * (t - t1)
+
+
+def _box(tr: Track):
+    """Upright box around the text, including its longest reading."""
+    boxes = []
+    for w in (tr.word, tr.whole or tr.word):
+        x, y, ww, hh = an.region_for(w.cx, w.cy, w.w, w.h, w.angle, 0)
+        boxes.append((x, y, x + ww, y + hh))
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 class Scanner:
@@ -123,17 +156,71 @@ class Scanner:
             for tr in self.active:
                 tr.last = t
             return False
+        area = self._changed_area(small, bgr.shape) if self.last_small is not None else None
         self.last_small = small
         self.ocr_runs += 1
-        words = [w for w in self.reader.read(bgr) if self._plausible(w)]
+        words = None
+        if area is not None:
+            words = self._read_part(bgr, area)
+        if words is None:
+            area, words = None, self.reader.read(bgr)
+        words = [w for w in words if self._plausible(w)]
+        aside = []
+        if area is not None:        # texts away from the change are still there
+            aside = [tr for tr in self.active if not _touches(_box(tr), area)]
+            for tr in aside:
+                tr.last = t
+            self.active = [tr for tr in self.active if _touches(_box(tr), area)]
         self._match(t, previous, bgr, gray, words)
+        self.active += aside
         return True
 
-    def _same(self, small) -> bool:
+    def _changed_area(self, small, shape):
+        """The part of the picture that needs reading again, or None for all of it."""
+        d = self._blocks(small) >= 5
+        ys, xs = np.nonzero(d)
+        H, W = shape[:2]
+        sy, sx = H / d.shape[0], W / d.shape[1]
+        x0, y0, x1, y1 = xs.min() * sx, ys.min() * sy, (xs.max() + 1) * sx, (ys.max() + 1) * sy
+        m = 0.03 * max(H, W)
+        x0, y0, x1, y1 = x0 - m, y0 - m, x1 + m, y1 + m
+        side = min(H, W, 740 * max(1.0, max(H, W) / self.reader.MAX_SIDE))
+        for _ in range(6):
+            grown = [x0, y0, x1, y1]
+            for tr in self.active:      # never cut through a known text
+                b = _box(tr)
+                if _touches(b, (x0, y0, x1, y1)):
+                    x0, y0 = min(x0, b[0] - 0.5 * tr.word.h), min(y0, b[1] - 0.5 * tr.word.h)
+                    x1, y1 = max(x1, b[2] + 0.5 * tr.word.h), max(y1, b[3] + 0.5 * tr.word.h)
+            # The reader enlarges small pictures, so a tiny part would gain nothing.
+            x0, x1 = _widen(x0, x1, side, W)
+            y0, y1 = _widen(y0, y1, side, H)
+            if (x1 - x0) * (y1 - y0) > 0.55 * W * H:
+                return None
+            if [x0, y0, x1, y1] == grown:
+                break
+        else:
+            return None
+        return int(x0), int(y0), int(np.ceil(x1)), int(np.ceil(y1))
+
+    def _read_part(self, bgr, area):
+        x0, y0, x1, y1 = area
+        H, W = bgr.shape[:2]
+        words = self.reader.read(bgr[y0:y1, x0:x1].copy(), max(H, W))
+        for w in words:
+            w.cx, w.cy = w.cx + x0, w.cy + y0
+            l, t, r, b = w.cx - w.w / 2, w.cy - w.h / 2, w.cx + w.w / 2, w.cy + w.h / 2
+            if (l < x0 + 4 and x0 > 0) or (t < y0 + 4 and y0 > 0) or (r > x1 - 4 and x1 < W) or (b > y1 - 4 and y1 < H):
+                return None     # a text is cut by the edge: read the whole picture
+        return words
+
+    def _blocks(self, small):
         d = cv2.absdiff(small, self.last_small)
         # Average over small blocks so that one new word counts but noise does not.
-        blocks = cv2.resize(d, (max(1, d.shape[1] // 8), max(1, d.shape[0] // 8)), interpolation=cv2.INTER_AREA)
-        return int(blocks.max()) < 5
+        return cv2.resize(d, (max(1, d.shape[1] // 8), max(1, d.shape[0] // 8)), interpolation=cv2.INTER_AREA)
+
+    def _same(self, small) -> bool:
+        return int(self._blocks(small).max()) < 5
 
     @staticmethod
     def _plausible(w: Word) -> bool:
@@ -156,7 +243,8 @@ class Scanner:
             used_t.add(i)
             used_w.add(j)
             self._see(self.active[i], t, words[j], bgr, gray)
-        fresh = [words[j] for j in range(len(words)) if j not in used_w]
+        fresh = [w for j, w in enumerate(words) if j not in used_w
+                 and not any(tr.whole and _part_of(w, tr.whole) for i, tr in enumerate(self.active) if i in used_t)]
 
         keep, leaving = [], []
         for i, tr in enumerate(self.active):
@@ -185,6 +273,8 @@ class Scanner:
 
     def _score(self, tr: Track, w: Word, ex, ey):
         a = tr.word
+        if tr.whole and (_part_of(w, tr.whole) or _part_of(tr.whole, w)):
+            return 0.8
         h = max(a.h, w.h)
         if max(a.h, w.h) > 1.6 * min(a.h, w.h) or abs(a.angle - w.angle) > 12:
             return None
@@ -210,6 +300,8 @@ class Scanner:
     def _see(self, tr: Track, t, w: Word, bgr, gray):
         tr.word, tr.last, tr.missed = w, t, 0
         tr.sightings.append((t, w))
+        if tr.whole is None or (w.conf > 0.85 and len(_key(w.text)) >= len(_key(tr.whole.text))):
+            tr.whole = w
         box = self._small_box(w)
         tr.ref, tr.ref_box = _gradient(an.cut(gray, *box)), box
         region = an.region_for(w.cx, w.cy, w.w, w.h, w.angle, 0.3 * w.h)
@@ -308,8 +400,8 @@ def _heal(tracks: List[Track]) -> List[Track]:
     for tr in tracks:
         for o in reversed(out):
             a, b = o.sightings[-1][1], tr.sightings[0][1]
-            if (_same_text(a.text, b.text) and 0 <= tr.first - o.end < 0.9
-                    and abs(a.cx - b.cx) < 0.4 * a.h and abs(a.cy - b.cy) < 0.4 * a.h):
+            if ((_same_text(a.text, b.text) or _part_of(a, b) or _part_of(b, a)) and 0 <= tr.first - o.end < 0.9
+                    and (abs(a.cx - b.cx) < 0.4 * a.h or not _same_text(a.text, b.text)) and abs(a.cy - b.cy) < 0.4 * a.h):
                 between = [m for m in out if m is not o and m.first >= o.end - 0.05 and m.end <= tr.first + 0.05
                            and abs(m.word.cy - a.cy) < 0.5 * a.h and abs(m.word.cx - a.cx) < a.w / 2]
                 if tr.first - o.end > 0.12 and not between:

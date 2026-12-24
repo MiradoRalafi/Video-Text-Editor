@@ -31,12 +31,16 @@ class Reader:
         threads = max(1, (os.cpu_count() or 2) - 1)
         self.engine = RapidOCR(params={
             "Global.log_level": "error",
+            # This step turns lines it believes to be upside down. It is sometimes wrong, which
+            # ruins a perfectly clear line, and upside-down text is very rare in videos.
+            "Global.use_cls": False,
             "EngineConfig.onnxruntime.intra_op_num_threads": threads,
         })
 
-    def read(self, bgr: np.ndarray) -> List[Word]:
+    def read(self, bgr: np.ndarray, full_side: int = 0) -> List[Word]:
+        """full_side: longest side of the whole picture, when only a part of it is given."""
         h, w = bgr.shape[:2]
-        k = min(1.0, self.MAX_SIDE / max(h, w))
+        k = min(1.0, self.MAX_SIDE / max(h, w, full_side))
         img = cv2.resize(bgr, None, fx=k, fy=k, interpolation=cv2.INTER_AREA) if k < 1 else bgr
         r = self.engine(img)
         if r.boxes is None or r.txts is None:
@@ -52,7 +56,7 @@ def _word(text, conf, quad) -> Word:
     w = (np.linalg.norm(top) + np.linalg.norm(quad[2] - quad[3])) / 2
     h = (np.linalg.norm(side) + np.linalg.norm(quad[2] - quad[1])) / 2
     angle = float(np.degrees(np.arctan2(top[1], top[0])))
-    if abs(angle) < 2.5:
+    if abs(angle) < 1 or abs(top[1]) < 0.25 * h:     # short words often look slightly tilted
         angle = 0.0
     return Word(text.strip(), conf, float(cx), float(cy), float(w), float(h), angle)
 
