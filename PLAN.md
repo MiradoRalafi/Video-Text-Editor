@@ -6,7 +6,7 @@ Open any video, see every text in it, click one, type the replacement, export. T
 
 ## What the user does
 
-1. **Drop a video** on the window. Scanning starts by itself, and texts appear in the list as they are found.
+1. **Drop a video** on the window. Scanning starts by itself, showing what it finds. The editable list appears at the end.
 2. **Click a text**, in the list or directly on the video. The player jumps to it.
 3. **Type the new text.** The preview shows the original erased and the new text in its place, with a similar size and colour.
 4. **Export.** The original file is never modified.
@@ -46,7 +46,7 @@ Rules for the interface:
 | Find texts | OCR on 2 to 3 frames per second, skipping frames that have not changed |
 | Group into one entry | Same place and similar wording across frames is one text. The most frequent reading wins, which corrects one-off errors |
 | Exact start and end | Search frame by frame around the first and last sighting |
-| Moving text | Optical flow tracking between sightings |
+| Moving text | Straight-line movement between sightings. Finer tracking is planned (milestone 4) |
 | Match style | Estimate size, text colour and outline from the pixels. The font is chosen by the user: identifying it reliably is not realistic |
 | Erase | See below |
 | Export | Draw the new text, encode with FFmpeg, copy the audio unchanged |
@@ -56,7 +56,7 @@ Rules for the interface:
 `Auto` tries these in order, and the user can override it for each text:
 
 1. **Flat or gradient background:** fill from the surrounding colours.
-2. **Moving background:** recover the hidden pixels from nearby frames.
+2. **Moving background:** recover the hidden pixels from nearby frames. *Planned (milestone 4).*
 3. **Anything else:** OpenCV inpainting.
 4. **Manual alternative:** blur or coloured box behind the new text.
 
@@ -68,7 +68,7 @@ Rules for the interface:
 | Interface | PySide6 (Qt 6) |
 | OCR | RapidOCR with PP-OCRv6 small, on ONNX Runtime, CPU only |
 | Image processing | OpenCV, NumPy |
-| Video input and output | FFmpeg |
+| Video input and output | PyAV (FFmpeg libraries) |
 | Packaging | PyInstaller and an installer, built on Windows by GitHub Actions |
 
 **Windows 10 and 11, 64-bit.** Windows 7 is out of scope. Current ONNX Runtime and Qt 6 do not support it, so it would mean freezing on Python 3.8 and Qt 5, which no longer get updates.
@@ -89,6 +89,8 @@ Tested on Linux, 4 CPU cores, with 1280x720 still images and overlaid text in Fr
 - Only Latin-alphabet languages were tested. Other scripts, such as Cyrillic, Arabic or Korean, may need an additional model.
 
 ## Milestones
+
+Milestones 1 to 3 are built. 4 and 5 are next.
 
 1. **Engine:** scan a video, group texts, find timestamps, erase, redraw, export. Tested on generated videos where the right answer is known.
 2. **Interface:** window, list, click to edit, preview, timeline, add text, save, undo.

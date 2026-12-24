@@ -1,0 +1,52 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q --tb=short
+      - name: Build the app
+        shell: bash
+        run: |
+          mkdir -p build
+          python packaging/make_icon.py build/icon.ico
+          pyinstaller --noconfirm packaging/app.spec
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $env:APP_VERSION = python -c "import vte; print(vte.__version__)"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc packaging\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install it and test the installed app
+        shell: pwsh
+        run: |
+          Start-Process dist\VideoTextEditor-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/DIR=$env:RUNNER_TEMP\app" -Wait
+          Remove-Item Env:QT_QPA_PLATFORM -ErrorAction SilentlyContinue
+          $p = Start-Process "$env:RUNNER_TEMP\app\VideoTextEditor.exe" -ArgumentList "--selftest","$env:RUNNER_TEMP\selftest" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest\report.json" -Encoding utf8
+          if ($p.ExitCode) { Get-Content "$env:LOCALAPPDATA\VideoTextEditor\log.txt" -Tail 60; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest
+          path: ${{ runner.temp }}/selftest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VideoTextEditor-Setup
+          path: dist/VideoTextEditor-Setup.exe
+          compression-level: 0
