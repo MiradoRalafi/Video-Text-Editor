@@ -207,12 +207,13 @@ def _hex(bgr) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _cover_gaps(mask: np.ndarray, poly: np.ndarray, height: float) -> np.ndarray:
+def _cover_gaps(mask: np.ndarray, poly: np.ndarray, height: float, ends) -> np.ndarray:
     """The reader saw text all along the box. Where no letters were isolated, cover everything."""
     inked, box = mask.any(axis=0), poly.any(axis=0)
     out, start = mask.copy(), None
     margin = int(0.15 * height)
     cols = np.nonzero(box)[0]
+    cols = cols[(cols >= ends[0]) & (cols <= ends[1])]     # what lies beside the text is not ours
     if not len(cols):
         return out
     for x in range(cols[0] + margin, cols[-1] - margin + 2):
@@ -276,11 +277,16 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     # Pieces of letters that were left aside, for instance where they touch the edge of the box.
     lab = cv2.cvtColor(np.median(np.stack(crops), axis=0).astype(np.uint8), cv2.COLOR_BGR2LAB)
     more = _along(lab, letters, poly > 0)
+    reach_l, reach_r = left, right      # how far the letters' colour goes, on either side
     if more is not None:
+        cols = np.nonzero(((poly > 0) & (more[0] > 0.6) & more[1]).sum(axis=0) >= 2)[0]
+        if len(cols):
+            reach_l, reach_r = min(left, cols[0]), max(right, cols[-1] + 1)
         rest = (poly > 0) & (clear == 0) & (more[0] > 0.3) & more[1]
         if rest.sum() < 0.25 * (poly > 0).sum():
             clear = np.maximum(clear, grow(rest.astype(np.uint8) * 255, 2) if rest.any() else 0)
-    clear = _cover_gaps(clear, poly, height)
+    ends = (reach_l - 0.2 * height, reach_r + 0.2 * height) if more is not None else (0, poly.shape[1])
+    clear = _cover_gaps(clear, poly, height, ends)
     known = region & (clear == 0)
     flats = []
     for c in crops:
@@ -291,7 +297,7 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     mask = np.where(region, 255, 0).astype(np.uint8) if flat else clear
     return dict(color=_hex(color), outline=outline, outline_color=outline_color,
                 extent=(float(left), float(top), float(right), float(bottom)),
-                profile=letters.sum(axis=1).astype(np.float32), flat=flat, mask=mask)
+                reach=(float(reach_l), float(reach_r)), profile=letters.sum(axis=1).astype(np.float32), flat=flat, mask=mask)
 
 
 def fallback(poly: np.ndarray) -> dict:

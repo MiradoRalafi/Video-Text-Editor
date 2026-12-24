@@ -142,8 +142,10 @@ def fit_style(item: TextItem, width: int) -> None:
         return
     line = item.lines[0]
     if r - l < line.w - 0.7 * line.h:       # a first or last letter was not recognised as such
-        mid = line.dx
-        l, r = mid - (line.w - 0.2 * line.h) / 2, mid + (line.w - 0.2 * line.h) / 2
+        # Only pixels of the same colour count: a coloured dot beside the text is not a letter.
+        half = (line.w - 0.2 * line.h) / 2
+        a, b2 = getattr(item, "_reach", (line.dx - half, line.dx + half))
+        l, r = min(l, max(a, line.dx - half)), max(r, min(b2, line.dx + half))
     item.ink = [round(float(l), 1), round(float(r), 1)]
     if hasattr(item, "_profile"):
         seen, top = item._profile

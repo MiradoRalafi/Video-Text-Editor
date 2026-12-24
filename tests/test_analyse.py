@@ -45,3 +45,19 @@ def test_random_pictures(seed):
                 cv2.line(c, (0, size[0] // 2), (size[1], size[0] // 2), (255, 255, 255), 1)
             crops.append(c)
         check(study(crops, w, h))
+
+
+def test_a_coloured_dot_beside_a_text_is_not_a_letter(app):
+    import make_video as mv
+    from vte.draw import fit_style, layout
+    from vte.ocr import Word
+    from vte.scan import Track, build_item
+    img = mv.slide(640, 360)
+    mv.text(img, "Offline", 200, 200, 30)
+    cv2.circle(img, (182, 190), 7, (0, 0, 255), -1)
+    w = Word("Offline", 0.99, 235, 190, 124, 32, 0.0)       # the reader's box includes the dot
+    region = an.region_for(w.cx, w.cy, w.w, w.h, 0.0, 10)
+    item = build_item(Track(w, 0.0, 1.0, [(0.0, w)], [(0.0, w, an.cut(img, *region), region)], end=1.0))
+    fit_style(item, 640)
+    item.style.align = "left"
+    assert abs(layout(item, 0.5, 640).rect.left() - 201) < 4

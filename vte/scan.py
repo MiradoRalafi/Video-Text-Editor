@@ -477,6 +477,8 @@ def build_item(tr: Track) -> TextItem:
     if angle == 0:
         item._extent = (l + rx, tp + ry, r + rx, b + ry)
         item._profile = (info["profile"], ry)
+        if "reach" in info:
+            item._reach = tuple(v + rx for v in info["reach"])
     else:
         item._extent = (-W / 2, -H * 0.38, W / 2, H * 0.38)
     return item
@@ -555,6 +557,8 @@ def merge_items(block: List[TextItem]) -> TextItem:
         out._extent = (l + ox, t + oy, r + ox, b + oy)
         profile, py = first._profile
         out._profile = (profile, py + oy)
+        if hasattr(first, "_reach"):
+            out._reach = tuple(v + ox for v in first._reach)
         out._pitch = (block[-1].path[0][2] - first.path[0][2]) / (len(block) - 1)
     return out
 
