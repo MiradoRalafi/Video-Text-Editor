@@ -1,6 +1,9 @@
 import os
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import sys
+
+if sys.platform != "win32":     # on Windows the hidden mode has no fonts; use the real desktop
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
