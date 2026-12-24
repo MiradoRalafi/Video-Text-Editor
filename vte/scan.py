@@ -32,6 +32,16 @@ def _key(s: str) -> str:
     return s.translate(str.maketrans("0i|", "oll"))
 
 
+def _same_text(a: str, b: str) -> bool:
+    """True for two readings of one text. In a long text a stray letter is a misreading, a changed number is not."""
+    ka, kb = _key(a), _key(b)
+    if ka == kb:
+        return True
+    if min(len(ka), len(kb)) < 20 or [c for c in a if c.isdigit()] != [c for c in b if c.isdigit()]:
+        return False
+    return SequenceMatcher(None, ka, kb, autojunk=False).ratio() > 0.93
+
+
 def _gradient(gray: np.ndarray):
     g = gray.astype(np.float32)
     return cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1)
@@ -190,7 +200,7 @@ class Scanner:
                 and not kw[len(ka):].isdigit()
             if growing:         # typewriter effect
                 return 0.5
-            if same < 0.6 or (a.conf > 0.92 and w.conf > 0.92):
+            if same < 0.6 or (a.conf > 0.92 and w.conf > 0.92 and not _same_text(a.text, w.text)):
                 return None     # two clear readings that differ are two texts
         limit = h * (6.0 if ka == kw and len(ka) >= 4 else 1.5)
         if dist > limit and np.hypot(w.cx - a.cx, w.cy - a.cy) > limit:
@@ -270,6 +280,8 @@ class Scanner:
 def _credible(tr: Track) -> bool:
     best = max(w.conf for _, w in tr.sightings)
     text = _best_text(tr)
+    if tr.end - tr.first < 0.07:        # nobody can read it: a glitch between two pictures
+        return False
     solid = tr.last - tr.first >= SAMPLE_EVERY or len(tr.sightings) > 1
     if len(_key(text)) < 2:
         # A lone sign is usually an icon misread as a letter.
@@ -296,7 +308,7 @@ def _heal(tracks: List[Track]) -> List[Track]:
     for tr in tracks:
         for o in reversed(out):
             a, b = o.sightings[-1][1], tr.sightings[0][1]
-            if (_key(a.text) == _key(b.text) and 0 <= tr.first - o.end < 0.9
+            if (_same_text(a.text, b.text) and 0 <= tr.first - o.end < 0.9
                     and abs(a.cx - b.cx) < 0.4 * a.h and abs(a.cy - b.cy) < 0.4 * a.h):
                 between = [m for m in out if m is not o and m.first >= o.end - 0.05 and m.end <= tr.first + 0.05
                            and abs(m.word.cy - a.cy) < 0.5 * a.h and abs(m.word.cx - a.cx) < a.w / 2]
@@ -330,6 +342,11 @@ def build_item(tr: Track) -> TextItem:
         span = ts[-1] - ts[0]
         drift = max(abs(np.polyfit(ts - ts[0], v, 1)[0]) * span for v in (xs, ys, ws))
     moving = len(ts) > 1 and (spread > 0.35 * H or drift > max(3.0, 0.15 * H))
+    if moving and len(ts) > 2:
+        # The reader's box can jump a little, for instance around a nearby dot, while the text stays put.
+        off = np.hypot(xs - np.median(xs), ys - np.median(ys))
+        if np.mean(off < 0.25 * H) >= 0.6 and off.max() < 1.2 * H:
+            moving = False
     if moving:
         scale = ws / W if len(ts) >= 3 and abs(np.polyfit(ts - ts[0], ws, 1)[0]) * (ts[-1] - ts[0]) > 0.06 * W \
             else np.ones(len(ts))

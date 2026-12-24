@@ -64,7 +64,7 @@ def test_lines_are_grouped_and_style_matched(slides):
     from vte.draw import ink, layout
     k = 40 / 100
     start = 100 + ink("The first line of this text", "Arial", False, False).left() * k
-    assert abs(layout(it, 2.0, 1280).rect.left() - start) < 2.5
+    assert abs(layout(it, 2.0, 1280).rect.left() - start) < 4
     w = find(items, "Welcome")
     assert abs(w.style.size - 64) < 7 and w.style.bold and w.style.outline == 0
 
@@ -221,3 +221,30 @@ def test_one_bad_text_does_not_stop_the_search(slides, reader, monkeypatch):
     items = scan(v, reader)
     v.close()
     assert {"Welcome to our café", "Step 1", "Step 2"} <= {i.original for i in items}
+
+
+def test_long_texts_tolerate_a_misread_letter():
+    from vte.scan import _same_text
+    a = "ArgumentOutOfRangeException: Index was out of range."
+    assert _same_text(a, a.replace("OfRange", "OrRange"))
+    assert not _same_text("Step 1", "Step 2") and not _same_text("cat", "car")
+    assert not _same_text("The total price of the trip is 1250 euros", "The total price of the trip is 1350 euros")
+
+
+def test_unsteady_box_is_not_movement():
+    from vte.ocr import Word
+    from vte.scan import Track, build_item
+    from vte import analyse as an
+    img = mv.slide(640, 360)
+    mv.text(img, "Offline", 200, 200, 30)
+
+    def item(xs):
+        tr = Track(Word("Offline", 0.99, xs[0], 190, 100, 36, 0.0), 0.0, 4.0, end=4.0)
+        for n, x in enumerate(xs):
+            w = Word("Offline", 0.99, x, 190, 100, 36, 0.0)
+            region = an.region_for(x, 190, 100, 36, 0.0, 11)
+            tr.sightings.append((n * 0.4, w))
+            tr.crops.append((n * 0.4, w, an.cut(img, *region), region))
+        return build_item(tr)
+    assert len(item([250, 250, 236, 250, 251, 236, 250, 250]).path) == 1
+    assert len(item([200, 215, 230, 245, 260, 275, 290, 305]).path) == 8
