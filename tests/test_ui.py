@@ -159,6 +159,26 @@ def test_playback_advances(window):
     assert not w.playing
 
 
+def test_slow_audio_does_not_skip_the_video(window):
+    class SlowPlayer:
+        def setPosition(self, _): pass
+        def play(self): time.sleep(1.0)
+        def pause(self): pass
+        def isPlaying(self): return False
+        def deleteLater(self): pass
+    w = window
+    w.player = SlowPlayer()
+    w.seek(0)
+    w.toggle_play()
+    wait(lambda: w.t > 0.1, 10)
+    assert w.t < 0.6
+    time.sleep(1.0)     # the window itself is held up
+    before = w.t
+    wait(lambda: w.t > before, 10)
+    assert w.t < before + 0.5
+    w.pause()
+
+
 def test_language_switch(window):
     w = window
     w.change_language("fr")

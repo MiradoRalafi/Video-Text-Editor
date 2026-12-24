@@ -675,10 +675,11 @@ class Window(QMainWindow):
         self.canvas.set_image(image)
 
     def _start_clock(self):
-        self.play_from = (time.perf_counter(), self.t)
         if self.player:
             self.player.setPosition(int(self.t * 1000))
-            self.player.play()
+            self.player.play()      # can take a moment, so the clock starts afterwards
+        self.last_tick = time.perf_counter()
+        self.play_from = (self.last_tick, self.t)
 
     def toggle_play(self):
         if not self.project:
@@ -703,7 +704,11 @@ class Window(QMainWindow):
             self.show_frame()
 
     def _tick(self):
-        t = time.perf_counter() - self.play_from[0] + self.play_from[1]
+        now = time.perf_counter()
+        if now - self.last_tick > 0.3:      # the computer was busy: resume where we were, do not skip
+            self.play_from = (now, self.t)
+        self.last_tick = now
+        t = now - self.play_from[0] + self.play_from[1]
         if self.player and self.player.isPlaying():
             heard = self.player.position() / 1000
             if 0.12 < abs(heard - t) < 2.0 and heard > self.play_from[1] + 0.05:
