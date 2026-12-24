@@ -61,6 +61,10 @@ def test_lines_are_grouped_and_style_matched(slides):
     r, g, b = (int(it.style.color[i:i + 2], 16) for i in (1, 3, 5))
     assert r > 235 and 200 < g < 245 and b < 40
     assert abs(it.style.size - 40) < 5 and not it.style.bold
+    from vte.draw import ink, layout
+    k = 40 / 100
+    start = 100 + ink("The first line of this text", "Arial", False, False).left() * k
+    assert abs(layout(it, 2.0, 1280).rect.left() - start) < 2.5
     w = find(items, "Welcome")
     assert abs(w.style.size - 64) < 7 and w.style.bold and w.style.outline == 0
 
@@ -201,3 +205,19 @@ def test_common_formats(tmp_path, app, name, codec):
         assert sum(1 for _ in c.decode(video=0)) == 40
     with av.open(str(out)) as c:
         assert sum(f.samples for f in c.decode(audio=0)) / 48000 == pytest.approx(1.6, abs=0.08)
+
+
+def test_one_bad_text_does_not_stop_the_search(slides, reader, monkeypatch):
+    from vte import analyse
+    real, calls = analyse.analyse, []
+
+    def fragile(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("cannot convert float NaN to integer")
+        return real(*a, **k)
+    monkeypatch.setattr(analyse, "analyse", fragile)
+    v = Video(str(slides[0]))
+    items = scan(v, reader)
+    v.close()
+    assert {"Welcome to our café", "Step 1", "Step 2"} <= {i.original for i in items}

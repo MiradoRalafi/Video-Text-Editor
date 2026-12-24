@@ -58,7 +58,8 @@ def layout(item: TextItem, t: float, width: int) -> Layout:
     parts = [_line_path(x, s.family, s.bold, s.italic) for x in lines]
     widest = max((p.boundingRect().width() for p, _ in parts), default=0.0)
     size = s.size * scale
-    left, right = cx - item.w * scale / 2, cx + item.w * scale / 2
+    ends = item.ink or (-item.w / 2, item.w / 2)
+    left, right = cx + ends[0] * scale, cx + ends[1] * scale
     if s.autofit and widest > 0:
         if s.align == "left":
             room = width * 0.98 - left
@@ -143,6 +144,7 @@ def fit_style(item: TextItem, width: int) -> None:
     if r - l < line.w - 0.7 * line.h:       # a first or last letter was not recognised as such
         mid = line.dx
         l, r = mid - (line.w - 0.2 * line.h) / 2, mid + (line.w - 0.2 * line.h) / 2
+    item.ink = [round(float(l), 1), round(float(r), 1)]
     if hasattr(item, "_profile"):
         seen, top = item._profile
         fits = []
@@ -156,7 +158,11 @@ def fit_style(item: TextItem, width: int) -> None:
     else:
         k = min((b - t) / normal.height(), (r - l) / normal.width() * 1.1)
         item.baseline = round(float((t + b) / 2 - (normal.top() + normal.bottom()) / 2 * k), 2)
-    s.size = round(float(EM * k), 1)
+    size = float(EM * k)
+    if not np.isfinite(size) or not 0.4 * line.h <= size <= 1.5 * line.h:
+        size = 0.8 * line.h     # not believable: rely on the height of the box
+        item.baseline = round(line.dy + 0.28 * line.h, 2)
+    s.size = round(size, 1)
     if len(item.lines) > 1:
         s.spacing = round(min(max(item._pitch / s.size, 0.8), 2.5), 3)
         s.align = item._align

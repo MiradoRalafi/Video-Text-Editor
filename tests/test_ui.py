@@ -60,6 +60,7 @@ def click(w, x, y, double=False):
 
 def test_click_type_undo_export(window, tmp_path, reader):
     w = window
+    assert w.clock.text() == "0:00.02 / 0:03.00"
     assert [i.original for i in w.project.items] == ["Our services", "Call us today"]
     # Click on the picture, then type.
     click(w, 300, 180)

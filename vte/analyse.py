@@ -119,7 +119,7 @@ def glyphs(crops: List[np.ndarray], poly: np.ndarray, height: float, still: bool
         if q > 0:
             found.append((q, m))
     if not found:
-        return inside.copy()
+        return inside.copy() if inside.any() else np.ones_like(inside)
     top, best = max(found, key=lambda f: f[0])
     # An outline can look like writing too. If what it encloses runs all along it, that is the text.
     # The holes of ordinary letters (a, e, o) cover much less of the line.
@@ -130,7 +130,33 @@ def glyphs(crops: List[np.ndarray], poly: np.ndarray, height: float, still: bool
         body = shell & (np.linalg.norm(lab.astype(np.float32) - color, axis=2) < 45)
         if body.sum() > 0.55 * shell.sum() and _width(body) > 0.55 * _width(best):
             best = body
+    fuller = _along(lab, best, inside)
+    if fuller is not None:
+        toward, axis = fuller
+        strong = inside & (toward > 1.3) & axis
+        # Only the soft rim of the letters was picked: move on to their full colour.
+        if strong.sum() > 0.2 * best.sum() and _width(strong) > 0.45 * _width(best):
+            whole = _drop_background(inside & axis & (toward > 0.5 * np.median(toward[strong])), poly, border, height)
+            if _width(whole) > 0.7 * _width(best):
+                best = whole
     return best
+
+
+def _along(lab: np.ndarray, letters: np.ndarray, inside: np.ndarray):
+    """For each pixel, how far it goes from the background colour (0) to the letters' colour (1)."""
+    behind = inside & ~(grow(_filled(letters).astype(np.uint8), 2) > 0)
+    if behind.sum() < 20 or letters.sum() < 5:
+        return None
+    f = lab.astype(np.float32)
+    bg = np.median(f[behind], axis=0)
+    d = np.median(f[letters], axis=0) - bg
+    n2 = float(d @ d)
+    if n2 < 30 ** 2:
+        return None
+    v = f - bg
+    toward = v @ d / n2
+    aside = np.linalg.norm(v - toward[..., None] * d, axis=2)
+    return toward, aside < 0.4 * np.linalg.norm(v, axis=2) + 6
 
 
 def plane(crop: np.ndarray, known: np.ndarray) -> Optional[Tuple[np.ndarray, float]]:
@@ -187,6 +213,8 @@ def _cover_gaps(mask: np.ndarray, poly: np.ndarray, height: float) -> np.ndarray
     out, start = mask.copy(), None
     margin = int(0.15 * height)
     cols = np.nonzero(box)[0]
+    if not len(cols):
+        return out
     for x in range(cols[0] + margin, cols[-1] - margin + 2):
         empty = x <= cols[-1] - margin and not inked[x]
         if empty and start is None:
@@ -212,7 +240,12 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
 
     # Colour, from the inside of the strokes.
     dist = cv2.distanceTransform(m8, cv2.DIST_L2, 3)
-    core = dist >= max(1.0, 0.7 * np.percentile(dist[letters], 90))
+    half = float(np.percentile(dist[letters], 90))
+    core = letters & (dist >= 0.7 * half)
+    if half < 2.5 and near.any():
+        # Thin strokes are blended with the background: trust the pixels that differ from it most.
+        contrast = np.linalg.norm(crop.astype(np.float32) - np.median(crop[near], axis=0), axis=2)
+        core = letters & (contrast >= np.percentile(contrast[letters], 80))
     color = np.median(crop[core], axis=0)
     ys, xs = np.nonzero(letters)
     top, bottom = np.percentile(ys, 0.5), np.percentile(ys, 99.5) + 1
@@ -240,6 +273,13 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
 
     region = grow(poly, 1) > 0
     clear = grow(m8, max(3, round(outline + 0.12 * height)))
+    # Pieces of letters that were left aside, for instance where they touch the edge of the box.
+    lab = cv2.cvtColor(np.median(np.stack(crops), axis=0).astype(np.uint8), cv2.COLOR_BGR2LAB)
+    more = _along(lab, letters, poly > 0)
+    if more is not None:
+        rest = (poly > 0) & (clear == 0) & (more[0] > 0.3) & more[1]
+        if rest.sum() < 0.25 * (poly > 0).sum():
+            clear = np.maximum(clear, grow(rest.astype(np.uint8) * 255, 2) if rest.any() else 0)
     clear = _cover_gaps(clear, poly, height)
     known = region & (clear == 0)
     flats = []
@@ -252,3 +292,11 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     return dict(color=_hex(color), outline=outline, outline_color=outline_color,
                 extent=(float(left), float(top), float(right), float(bottom)),
                 profile=letters.sum(axis=1).astype(np.float32), flat=flat, mask=mask)
+
+
+def fallback(poly: np.ndarray) -> dict:
+    """Used when a text cannot be studied: it stays editable, and its whole box is erased."""
+    ys, xs = np.nonzero(poly) if poly.any() else np.nonzero(np.ones_like(poly))
+    return dict(color="#ffffff", outline=0.0, outline_color="#000000",
+                extent=(float(xs.min()), float(ys.min()), float(xs.max() + 1), float(ys.max() + 1)),
+                profile=(poly > 0).sum(axis=1).astype(np.float32), flat=False, mask=poly)

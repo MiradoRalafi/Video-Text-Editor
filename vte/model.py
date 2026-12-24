@@ -57,6 +57,8 @@ class TextItem:
     angle: float = 0.0
     baseline: float = 0.0           # first baseline, relative to the centre
     offset: List[float] = field(default_factory=lambda: [0.0, 0.0])
+    # Left and right ends of the original letters, relative to the centre.
+    ink: Optional[List[float]] = None
     lines: List[Line] = field(default_factory=list)
     added: bool = False
     confidence: float = 1.0

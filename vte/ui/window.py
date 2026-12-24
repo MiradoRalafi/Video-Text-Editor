@@ -6,8 +6,9 @@ import hashlib
 import os
 import time
 
-from PySide6.QtCore import QSettings, QStandardPaths, Qt, QThread, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtCore import QPointF, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap,
+                           QPolygonF, QShortcut)
 from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu,
                                QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSizePolicy,
                                QSplitter, QStackedWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
@@ -203,8 +204,10 @@ class Window(QMainWindow):
         self.style_holder.addWidget(self.stylebar)
         self.style_holder.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
-        self.b_play = QToolButton(text="▶", toolTip=tr("Play or pause (Space)"))
+        self.b_play = QToolButton(toolTip=tr("Play or pause (Space)"))
         self.b_play.setFixedWidth(44)
+        self.b_play.setIconSize(QSize(22, 22))
+        self._play_icon()
         self.b_play.clicked.connect(self.toggle_play)
         self.clock = QLabel()
         self.b_compare = QPushButton(tr("Show original"), toolTip=tr("Hold to compare with the original video"))
@@ -331,9 +334,9 @@ class Window(QMainWindow):
         self.preview.failed.connect(lambda m: self.error("This file could not be opened.", m))
         self.preview.start()
         self._load_audio()
-        self.t = 0.0
         self.refresh()
         self.select(None)
+        self.seek(0.0)
         if not project.scanned:
             self.start_scan()
         else:
@@ -515,6 +518,9 @@ class Window(QMainWindow):
             a, b = sorted((it, mate), key=lambda i: i.path[0][2])
             new = merge_items([a, b])
             new.style = copy.deepcopy(a.style)
+            if a.ink:
+                dx = a.path[0][1] - new.path[0][1]
+                new.ink = [a.ink[0] + dx, a.ink[1] + dx]
             new.baseline = a.baseline + a.path[0][2] - new.path[0][2]
             n = len(new.lines)
             new.style.spacing = round((new.lines[-1].dy - new.lines[0].dy) / (n - 1) / a.style.size, 3)
@@ -546,7 +552,7 @@ class Window(QMainWindow):
                 items.append(TextItem(
                     it.start, it.end, [[it.path[0][0], cx + ln.dx, cy + ln.dy, 1.0]], ln.w, ln.h, ln.text, keep, style,
                     it.erase, it.angle, it.baseline + n * it.style.spacing * it.style.size - ln.dy, list(it.offset),
-                    [Line(ln.text, 0.0, 0.0, ln.w, ln.h, ln.angle, ln.mask,
+                    None, [Line(ln.text, 0.0, 0.0, ln.w, ln.h, ln.angle, ln.mask,
                           [ln.mask_box[0] - ln.dx, ln.mask_box[1] - ln.dy, *ln.mask_box[2:]], ln.flat)],
                     confidence=it.confidence))
             items.remove(it)
@@ -681,6 +687,21 @@ class Window(QMainWindow):
         self.last_tick = time.perf_counter()
         self.play_from = (self.last_tick, self.t)
 
+    def _play_icon(self):
+        px = QPixmap(44, 44)
+        px.fill(Qt.GlobalColor.transparent)
+        p = QPainter(px)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor("#e6e8ec"))
+        if self.playing:
+            p.drawRect(9, 6, 9, 32)
+            p.drawRect(26, 6, 9, 32)
+        else:
+            p.drawPolygon(QPolygonF([QPointF(10, 4), QPointF(38, 22), QPointF(10, 40)]))
+        p.end()
+        self.b_play.setIcon(QIcon(px))
+
     def toggle_play(self):
         if not self.project:
             return
@@ -690,7 +711,7 @@ class Window(QMainWindow):
         if self.t >= self.info.duration - 1.5 / self.info.fps:
             self.t = 0.0
         self.playing = True
-        self.b_play.setText("❚❚")
+        self._play_icon()
         self._start_clock()
         self.play_timer.start(max(5, int(1000 / self.info.fps / 1.5)))
 
@@ -698,7 +719,7 @@ class Window(QMainWindow):
         if self.playing:
             self.playing = False
             self.play_timer.stop()
-            self.b_play.setText("▶")
+            self._play_icon()
             if self.player:
                 self.player.pause()
             self.show_frame()

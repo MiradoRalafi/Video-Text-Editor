@@ -1,6 +1,7 @@
 """Find every text in a video, with the frame it appears on and the frame it leaves."""
 from __future__ import annotations
 
+import traceback
 import unicodedata
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
@@ -270,8 +271,11 @@ def _credible(tr: Track) -> bool:
     best = max(w.conf for _, w in tr.sightings)
     text = _best_text(tr)
     solid = tr.last - tr.first >= SAMPLE_EVERY or len(tr.sightings) > 1
-    if len(_key(text)) < 2 and not (text.isdigit() or ord(max(text)) > 0x2E80):
-        return False
+    if len(_key(text)) < 2:
+        # A lone sign is usually an icon misread as a letter.
+        wide = np.median([w.w / max(w.h, 1) for _, w in tr.sightings]) > 1.6
+        if wide or best < 0.9 or not (text.isdigit() or ord(max(text)) > 0x2E80):
+            return False
     return best >= (0.7 if solid else 0.85)
 
 
@@ -347,7 +351,12 @@ def build_item(tr: Track) -> TextItem:
         pics = [an.cut(px, X - x, Y - y, rw, rh) for _, w, px, (x, y, pw, ph) in crops]
     # The detector's box can be a little tight, so cover slightly more.
     poly = an.polygon((rh, rw), -rx, -ry, W + 0.2 * H, H * 1.12, angle)
-    info = an.analyse(pics, poly, H, still=not moving)
+    try:
+        info = an.analyse(pics, poly, H, still=not moving)
+    except Exception:       # one odd text must not cost the user all the others
+        print(f"Could not study the text {text!r}")
+        traceback.print_exc()
+        info = an.fallback(poly)
 
     l, tp, r, b = info["extent"]
     line = Line(text, 0.0, 0.0, W, H, angle, an.encode_mask(info["mask"]),
