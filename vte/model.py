@@ -24,6 +24,8 @@ class Line:
     angle: float = 0.0
     mask: str = ""      # PNG (base64) of the glyph pixels, covering mask_box
     mask_box: Optional[List[float]] = None  # x, y, w, h relative to the centre
+    letters: str = ""   # PNG, same framing: the glyphs alone, protected while a neighbour is erased
+    keep: str = ""      # PNG, same framing: a mark beside the text (a coloured dot) that must stay
     flat: bool = False  # plain background: can be repainted instead of inpainted
 
 

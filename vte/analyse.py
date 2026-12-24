@@ -207,6 +207,31 @@ def _hex(bgr) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
+def _marks_beside(lab: np.ndarray, letters: np.ndarray, left: float, right: float, height: float) -> np.ndarray:
+    """Small coloured marks next to the text, such as a status dot. They are not letters."""
+    f = lab.astype(np.float32)
+    out = np.zeros(letters.shape, np.uint8)
+    behind = ~(grow(letters.astype(np.uint8), 3) > 0)
+    if behind.sum() < 20:
+        return out
+    text = np.median(f[letters], axis=0)
+    odd = (np.linalg.norm(f - np.median(f[behind], axis=0), axis=2) > 30) & (np.linalg.norm(f - text, axis=2) > 40)
+    # Vivid only: shades of the picture behind the text are not marks.
+    odd &= np.hypot(f[:, :, 1] - 128, f[:, :, 2] - 128) > 35
+    n, ids, stats, _ = cv2.connectedComponentsWithStats(odd.astype(np.uint8), connectivity=8)
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if abs(y + h / 2 - letters.shape[0] / 2) > 0.35 * height:
+            continue        # above or below, not beside
+        middle = x + w / 2
+        beside = middle < left + 0.35 * height or middle > right - 0.35 * height
+        # Round or square, which almost no letter is.
+        if beside and 0.03 * height ** 2 < area < 1.2 * height ** 2 and max(w, h) < 1.2 * height \
+                and area > 0.65 * w * h and max(w, h) < 1.6 * min(w, h):
+            out[ids == i] = 255
+    return out
+
+
 def _cover_gaps(mask: np.ndarray, poly: np.ndarray, height: float, ends) -> np.ndarray:
     """The reader saw text all along the box. Where no letters were isolated, cover everything."""
     inked, box = mask.any(axis=0), poly.any(axis=0)
@@ -231,6 +256,21 @@ def _cover_gaps(mask: np.ndarray, poly: np.ndarray, height: float, ends) -> np.n
 def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: bool = True) -> dict:
     """Study several sightings of one line. All crops share the same framing."""
     letters = glyphs(crops, poly, height, still)
+    lab = cv2.cvtColor(np.median(np.stack(crops), axis=0).astype(np.uint8), cv2.COLOR_BGR2LAB)
+    cols = np.nonzero(letters.any(axis=0))[0]
+    marks = _marks_beside(lab, letters, cols[0], cols[-1] + 1, height) if len(cols) else np.zeros_like(poly)
+    keep = grow(marks, 2) if marks.any() else marks     # with its soft edge
+    aside = np.zeros(letters.shape, bool)       # everything on the mark's side of the text
+    if marks.any():
+        for x in np.nonzero(marks.any(axis=0))[0]:
+            if x < letters.shape[1] / 2:
+                aside[:, :x + 2] = True
+            else:
+                aside[:, x - 1:] = True
+        if (letters & ~aside).sum() > 0.7 * letters.sum():
+            letters = letters & ~aside
+        else:
+            marks, keep, aside = np.zeros_like(poly), np.zeros_like(poly), np.zeros_like(aside)
     # Prefer the sighting where the letters stand out most: not one taken during a fade.
     near = (grow(letters.astype(np.uint8), 3) > 0) & ~letters
 
@@ -275,18 +315,18 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     region = grow(poly, 1) > 0
     clear = grow(m8, max(3, round(outline + 0.12 * height)))
     # Pieces of letters that were left aside, for instance where they touch the edge of the box.
-    lab = cv2.cvtColor(np.median(np.stack(crops), axis=0).astype(np.uint8), cv2.COLOR_BGR2LAB)
     more = _along(lab, letters, poly > 0)
     reach_l, reach_r = left, right      # how far the letters' colour goes, on either side
     if more is not None:
-        cols = np.nonzero(((poly > 0) & (more[0] > 0.6) & more[1]).sum(axis=0) >= 2)[0]
+        cols = np.nonzero(((poly > 0) & ~aside & (more[0] > 0.6) & more[1]).sum(axis=0) >= 2)[0]
         if len(cols):
             reach_l, reach_r = min(left, cols[0]), max(right, cols[-1] + 1)
-        rest = (poly > 0) & (clear == 0) & (more[0] > 0.3) & more[1]
+        rest = (poly > 0) & ~aside & (clear == 0) & (more[0] > 0.3) & more[1]
         if rest.sum() < 0.25 * (poly > 0).sum():
             clear = np.maximum(clear, grow(rest.astype(np.uint8) * 255, 2) if rest.any() else 0)
-    ends = (reach_l - 0.2 * height, reach_r + 0.2 * height) if more is not None else (0, poly.shape[1])
+    ends = (reach_l - 0.2 * height, reach_r + 0.2 * height) if more is not None or marks.any() else (0, poly.shape[1])
     clear = _cover_gaps(clear, poly, height, ends)
+    keep[grow(m8, 1) > 0] = 0
     known = region & (clear == 0)
     flats = []
     for c in crops:
@@ -297,7 +337,8 @@ def analyse(crops: List[np.ndarray], poly: np.ndarray, height: float, still: boo
     mask = np.where(region, 255, 0).astype(np.uint8) if flat else clear
     return dict(color=_hex(color), outline=outline, outline_color=outline_color,
                 extent=(float(left), float(top), float(right), float(bottom)),
-                reach=(float(reach_l), float(reach_r)), profile=letters.sum(axis=1).astype(np.float32), flat=flat, mask=mask)
+                reach=(float(reach_l), float(reach_r)), profile=letters.sum(axis=1).astype(np.float32), flat=flat, mask=mask,
+                letters=grow(m8, round(outline) + 1), keep=keep)
 
 
 def fallback(poly: np.ndarray) -> dict:

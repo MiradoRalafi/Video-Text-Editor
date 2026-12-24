@@ -5,6 +5,7 @@ import copy
 import hashlib
 import os
 import time
+from dataclasses import replace
 
 from PySide6.QtCore import QPointF, QSettings, QSize, QStandardPaths, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QIcon, QKeySequence, QPainter, QPixmap,
@@ -13,7 +14,7 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWi
                                QMessageBox, QProgressBar, QProgressDialog, QPushButton, QSizePolicy,
                                QSplitter, QStackedWidget, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from ..model import ERASE_NONE, Line, Project, Style, TextItem
+from ..model import ERASE_NONE, Project, Style, TextItem
 from ..scan import merge_items
 from ..video import Video
 from .canvas import Canvas
@@ -552,8 +553,7 @@ class Window(QMainWindow):
                 items.append(TextItem(
                     it.start, it.end, [[it.path[0][0], cx + ln.dx, cy + ln.dy, 1.0]], ln.w, ln.h, ln.text, keep, style,
                     it.erase, it.angle, it.baseline + n * it.style.spacing * it.style.size - ln.dy, list(it.offset),
-                    None, [Line(ln.text, 0.0, 0.0, ln.w, ln.h, ln.angle, ln.mask,
-                          [ln.mask_box[0] - ln.dx, ln.mask_box[1] - ln.dy, *ln.mask_box[2:]], ln.flat)],
+                    None, [replace(ln, dx=0.0, dy=0.0, mask_box=[ln.mask_box[0] - ln.dx, ln.mask_box[1] - ln.dy, *ln.mask_box[2:]])],
                     confidence=it.confidence))
             items.remove(it)
             self.refresh()

@@ -4,7 +4,7 @@ from __future__ import annotations
 import traceback
 import unicodedata
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Callable, List, Optional
 
@@ -469,7 +469,10 @@ def build_item(tr: Track) -> TextItem:
 
     l, tp, r, b = info["extent"]
     line = Line(text, 0.0, 0.0, W, H, angle, an.encode_mask(info["mask"]),
-                [float(rx), float(ry), float(rw), float(rh)], info["flat"])
+                [float(rx), float(ry), float(rw), float(rh)], flat=info["flat"])
+    if "letters" in info:
+        line.letters = an.encode_mask(info["letters"])
+        line.keep = an.encode_mask(info["keep"]) if info["keep"].any() else ""
     style = Style(color=info["color"], outline=round(info["outline"], 1), outline_color=info["outline_color"])
     item = TextItem(float(tr.first), float(tr.end), path, W, H, text, None, style, angle=angle,
                     lines=[line], confidence=float(max(w.conf for _, w in tr.sightings)))
@@ -538,8 +541,8 @@ def merge_items(block: List[TextItem]) -> TextItem:
         ox, oy = b.path[0][1] - cx, b.path[0][2] - cy
         for ln in b.lines:
             mb = ln.mask_box
-            lines.append(Line(ln.text, ln.dx + ox, ln.dy + oy, ln.w, ln.h, ln.angle, ln.mask,
-                              [mb[0] + ox, mb[1] + oy, mb[2], mb[3]] if mb else None, ln.flat))
+            lines.append(replace(ln, dx=ln.dx + ox, dy=ln.dy + oy,
+                                 mask_box=[mb[0] + ox, mb[1] + oy, mb[2], mb[3]] if mb else None))
     first = block[0]
     out = TextItem(min(b.start for b in block), max(b.end for b in block),
                    [[first.path[0][0], cx, cy, 1.0]], x1 - x0, y1 - y0,

@@ -287,3 +287,32 @@ def test_only_the_changed_part_is_read(tmp_path, app, reader):
     assert abs(find(items, "First").end * F - 60) <= 1 and abs(find(items, "Another").start * F - 60) <= 1
     assert find(items, "Always").start == 0 and find(items, "Always").end >= 4
     assert sum(x < 1920 * 1080 * 0.6 for x in sizes) >= len(sizes) - 2
+
+
+def test_erasing_leaves_the_neighbours_alone(tmp_path, app, reader):
+    """A red dot just before a text, and another text just below it."""
+    import cv2
+    scene = mv.scenery(1280, 720) // 2 + 40
+
+    def picture(top=True):
+        img = scene.copy()
+        cv2.circle(img, (188, 393), 5, (0, 0, 255), -1)
+        if top:
+            mv.text(img, "Hors ligne", 196, 400, 20)
+        mv.text(img, "DISCUTER AVEC", 180, 421, 22, "#fce95b", bold=True)
+        return img
+    path = tmp_path / "dot.mp4"
+    mv.write(path, (picture() for _ in range(30)), audio=False)
+    v = Video(str(path))
+    items = scan(v, reader)
+    find(items, "ligne").new_text = ""
+    img = v.frame_at(0.5)[1]
+    v.close()
+    before = img.copy()
+    Compositor().apply(img, 0.5, items)
+    # Compared with the video's own frame: compression alone blurs small coloured details.
+    change = np.abs(img.astype(int) - before).max(axis=2)
+    assert change[386:400, 181:195].mean() < 1      # the dot
+    assert change[404:424, 180:380].mean() < 2      # the text below
+    d = np.abs(img.astype(int) - picture(top=False)).max(axis=2)
+    assert d[380:402, 196:300].mean() < 20          # no smear where the text was

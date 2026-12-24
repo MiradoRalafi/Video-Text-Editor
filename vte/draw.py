@@ -11,7 +11,7 @@ from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPainter, QPain
                            QTransform)
 
 from .erase import Eraser
-from .model import ERASE_BOX, TextItem
+from .model import ERASE_AUTO, ERASE_BOX, TextItem
 
 EM = 100.0
 
@@ -179,11 +179,15 @@ class Compositor:
 
     def apply(self, frame: np.ndarray, t: float, items: Iterable[TextItem]) -> bool:
         """Edit a BGR frame in place. False when nothing had to change."""
-        todo = [i for i in items if i.edited and i.active(t)]
+        shown = [i for i in items if i.active(t)]
+        todo = [i for i in shown if i.edited]
         if not todo:
             return False
+        gone = set()
         for it in todo:
-            self.eraser.apply(frame, it, t)
+            self.eraser.apply(frame, it, t, shown, frozenset(gone))
+            if it.erase == ERASE_AUTO:
+                gone.add(it.id)
             if it.added and it.text.strip():
                 lay = layout(it, t, frame.shape[1])
                 c, pad = lay.transform().map(lay.rect.center()), lay.size * 0.2
